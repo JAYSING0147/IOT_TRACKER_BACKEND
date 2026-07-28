@@ -85,6 +85,14 @@ setInterval(async () => {
 }, 10000);
 
 // 4. API Endpoints
+app.get('/', (req, res) => {
+  res.send('IoT Tracker Backend is Running');
+});
+
+app.get('/health', (req, res) => {
+  res.status(200).json({ status: 'OK', uptime: process.uptime() });
+});
+
 app.get('/api/devices', async (req, res) => {
   try {
     const devices = await Device.find();
