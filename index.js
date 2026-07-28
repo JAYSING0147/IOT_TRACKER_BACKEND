@@ -53,9 +53,15 @@ client.on('message', async (topic, message) => {
 });
 
 // 3. Offline Sweeper (runs every 10 seconds)
+const serverStartTime = Date.now();
 const TIMEOUT_MS = 75000;
 setInterval(async () => {
   try {
+    // Skip sweeping during initial startup to prevent false offline transition logs
+    if (Date.now() - serverStartTime < TIMEOUT_MS) {
+      return;
+    }
+
     const cutoffTime = new Date(Date.now() - TIMEOUT_MS);
     
     const devicesToOffline = await Device.find({ 
