@@ -84,7 +84,98 @@ setInterval(async () => {
   }
 }, 10000);
 
+// 3.5 24-Hour Subscription Expiration Sweeper
+setInterval(async () => {
+  try {
+    const now = new Date();
+    
+    // Find active devices whose 2-year trial or subscription has ended
+    const expiredDevices = await Device.find({
+      subscriptionStatus: 'ACTIVE',
+      expiresAt: { $lte: now }
+    });
+
+    if (expiredDevices.length > 0) {
+      for (const device of expiredDevices) {
+        // 1. Mark device subscription as EXPIRED in DB
+        device.subscriptionStatus = 'EXPIRED';
+        await device.save();
+
+        // 2. Publish MQTT 'STOP' command (Retained so motor turns off instantly when online)
+        client.publish(`motor/command/${device.deviceId}`, 'STOP', { retain: true });
+        console.log(`[Subscription Sweeper] Sent STOP command to expired device: ${device.deviceId}`);
+      }
+    }
+  } catch (err) {
+    console.error('Subscription Sweeper error:', err);
+  }
+}, 24 * 60 * 60 * 1000); // Runs once every 24 hours
+
 // 4. API Endpoints
+// 1. Check Subscription Status (Called by Android App)
+app.get('/api/check-subscription/:deviceId', async (req, res) => {
+  try {
+    const { deviceId } = req.params;
+    let device = await Device.findOne({ deviceId });
+
+    // If device doesn't exist in DB yet, create it with a 2-year trial starting now
+    if (!device) {
+      device = await Device.create({
+        deviceId,
+        status: 'OFFLINE',
+        expiresAt: new Date(Date.now() + 2 * 365 * 24 * 60 * 60 * 1000),
+        subscriptionStatus: 'ACTIVE'
+      });
+    }
+
+    const now = new Date();
+    const isActive = device.expiresAt > now && device.subscriptionStatus === 'ACTIVE';
+
+    res.json({
+      deviceId: device.deviceId,
+      isActive: isActive,
+      expiresAt: device.expiresAt,
+      subscriptionStatus: device.subscriptionStatus
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to check subscription status' });
+  }
+});
+
+// 2. Renew Subscription (Called by Android App after farmer pays for 6/12/24 months)
+app.post('/api/renew-subscription', async (req, res) => {
+  try {
+    const { deviceId, months } = req.body; // months = 6, 12, or 24
+    if (!deviceId || !months) {
+      return res.status(400).json({ error: 'deviceId and months are required' });
+    }
+
+    let device = await Device.findOne({ deviceId });
+    if (!device) {
+      return res.status(404).json({ error: 'Device not found' });
+    }
+
+    // Extend expiration date from either current expiry or right now (whichever is later)
+    const baseDate = (device.expiresAt > new Date()) ? device.expiresAt : new Date();
+    const newExpiresAt = new Date(baseDate.setMonth(baseDate.getMonth() + parseInt(months)));
+
+    device.expiresAt = newExpiresAt;
+    device.subscriptionStatus = 'ACTIVE';
+    await device.save();
+
+    // Send MQTT 'START' command to turn motor back on
+    client.publish(`motor/command/${deviceId}`, 'START', { retain: true });
+
+    res.json({
+      success: true,
+      message: `Subscription extended by ${months} months`,
+      expiresAt: device.expiresAt
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to renew subscription' });
+  }
+});
+
 app.get('/', (req, res) => {
   res.send('IoT Tracker Backend is Running');
 });
