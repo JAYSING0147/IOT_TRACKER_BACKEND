@@ -18,12 +18,12 @@ const deviceSchema = new mongoose.Schema({
   // --- NEW SUBSCRIPTION FIELDS ---
   expiresAt: { 
     type: Date, 
-    default: () => new Date(Date.now() + 2 * 365 * 24 * 60 * 60 * 1000) // Default: 2 years from now
+    default: null // Timer doesn't start until activated by the Android app
   },
   subscriptionStatus: { 
     type: String, 
-    enum: ['ACTIVE', 'EXPIRED'], 
-    default: 'ACTIVE' 
+    enum: ['PENDING', 'ACTIVE', 'EXPIRED'], 
+    default: 'PENDING' // Test SIMs remain PENDING and are ignored by the expiration sweeper
   }
 }, { timestamps: true });
 

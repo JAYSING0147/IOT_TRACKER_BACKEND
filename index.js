@@ -126,6 +126,11 @@ app.get('/api/check-subscription/:deviceId', async (req, res) => {
         expiresAt: new Date(Date.now() + 2 * 365 * 24 * 60 * 60 * 1000),
         subscriptionStatus: 'ACTIVE'
       });
+    } else if (device.subscriptionStatus === 'PENDING' || !device.expiresAt) {
+      // If the device exists (from MQTT tests) but hasn't started a trial yet, start it now!
+      device.expiresAt = new Date(Date.now() + 2 * 365 * 24 * 60 * 60 * 1000);
+      device.subscriptionStatus = 'ACTIVE';
+      await device.save();
     }
 
     const now = new Date();
