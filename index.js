@@ -147,10 +147,10 @@ app.get('/api/check-subscription/:deviceId', async (req, res) => {
   }
 });
 
-// 2. Renew Subscription (Called by Android App after farmer pays for 6/12/24 months)
+// 2. Renew Subscription (Called by Android App on payment success)
 app.post('/api/renew-subscription', async (req, res) => {
   try {
-    const { deviceId, months } = req.body; // months = 6, 12, or 24
+    const { deviceId, months } = req.body;
     if (!deviceId || !months) {
       return res.status(400).json({ error: 'deviceId and months are required' });
     }
@@ -160,15 +160,19 @@ app.post('/api/renew-subscription', async (req, res) => {
       return res.status(404).json({ error: 'Device not found' });
     }
 
-    // Extend expiration date from either current expiry or right now (whichever is later)
-    const baseDate = (device.expiresAt > new Date()) ? device.expiresAt : new Date();
-    const newExpiresAt = new Date(baseDate.setMonth(baseDate.getMonth() + parseInt(months)));
+    const now = new Date();
+    // If expired or null, start from today. If active, add to existing expiry.
+    let baseDate = (!device.expiresAt || device.expiresAt < now) ? now : device.expiresAt;
+    
+    // Add months to base date
+    const newExpiry = new Date(baseDate);
+    newExpiry.setMonth(newExpiry.getMonth() + months);
 
-    device.expiresAt = newExpiresAt;
+    device.expiresAt = newExpiry;
     device.subscriptionStatus = 'ACTIVE';
     await device.save();
 
-    // Send MQTT 'START' command to turn motor back on
+    // Re-enable the motor automatically!
     client.publish(`motor/command/${deviceId}`, 'START', { retain: true });
 
     res.json({
@@ -178,6 +182,63 @@ app.post('/api/renew-subscription', async (req, res) => {
     });
   } catch (err) {
     res.status(500).json({ error: 'Failed to renew subscription' });
+  }
+});
+
+// 3. Bind Device / Member Login (Called by Android App)
+app.post('/api/bind-device', async (req, res) => {
+  try {
+    const { deviceId, mobileNumber } = req.body;
+    if (!deviceId || !mobileNumber) {
+      return res.status(400).json({ error: 'deviceId and mobileNumber are required' });
+    }
+
+    let device = await Device.findOne({ deviceId });
+    if (!device) {
+      // Device might not have pinged MQTT yet, let's create it as PENDING
+      device = await Device.create({
+        deviceId,
+        status: 'OFFLINE',
+        ownerMobile: mobileNumber,
+        subscriptionStatus: 'PENDING'
+      });
+      return res.json({ success: true, role: 'owner', message: 'You are now the owner of this device.' });
+    }
+
+    if (!device.ownerMobile) {
+      // No owner yet, claim it!
+      device.ownerMobile = mobileNumber;
+      await device.save();
+      return res.json({ success: true, role: 'owner', message: 'You are now the owner of this device.' });
+    } else {
+      // Device is owned. Check password (mobileNumber must match ownerMobile)
+      if (device.ownerMobile === mobileNumber) {
+        return res.json({ success: true, role: 'member', message: 'Access granted.' });
+      } else {
+        return res.status(401).json({ error: 'already_bound', message: 'Device is already bound. Please provide the owner\'s 10-digit mobile number as the password.' });
+      }
+    }
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to bind device' });
+  }
+});
+
+// 4. Reset Device Owner (Called by Admin Dashboard)
+app.post('/api/reset-owner/:deviceId', async (req, res) => {
+  try {
+    const { deviceId } = req.params;
+    let device = await Device.findOne({ deviceId });
+    
+    if (!device) {
+      return res.status(404).json({ error: 'Device not found' });
+    }
+
+    device.ownerMobile = ''; // Wipe ownership
+    await device.save();
+
+    res.json({ success: true, message: 'Ownership wiped successfully' });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to reset owner' });
   }
 });
 

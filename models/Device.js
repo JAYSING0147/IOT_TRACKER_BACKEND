@@ -24,6 +24,11 @@ const deviceSchema = new mongoose.Schema({
     type: String, 
     enum: ['PENDING', 'ACTIVE', 'EXPIRED'], 
     default: 'PENDING' // Test SIMs remain PENDING and are ignored by the expiration sweeper
+  },
+  // --- NEW SECURITY FIELDS ---
+  ownerMobile: {
+    type: String,
+    default: '' // Empty means no one has claimed it yet
   }
 }, { timestamps: true });
 
