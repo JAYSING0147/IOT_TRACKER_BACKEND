@@ -227,18 +227,19 @@ app.post('/api/bind-device', async (req, res) => {
 app.post('/api/reset-owner/:deviceId', async (req, res) => {
   try {
     const { deviceId } = req.params;
-    let device = await Device.findOne({ deviceId });
     
-    if (!device) {
+    // Completely wipe the device from the database
+    const result = await Device.deleteOne({ deviceId });
+    if (result.deletedCount === 0) {
       return res.status(404).json({ error: 'Device not found' });
     }
 
-    device.ownerMobile = ''; // Wipe ownership
-    await device.save();
+    // Optional: Also delete all historical logs for a completely fresh start
+    await DeviceLog.deleteMany({ deviceId });
 
-    res.json({ success: true, message: 'Ownership wiped successfully' });
+    res.json({ success: true, message: 'Device fully wiped and deleted' });
   } catch (err) {
-    res.status(500).json({ error: 'Failed to reset owner' });
+    res.status(500).json({ error: 'Failed to wipe device' });
   }
 });
 
