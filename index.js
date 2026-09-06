@@ -11,9 +11,9 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
-// 1. Connect to MongoDB
-mongoose.connect(process.env.MONGODB_URI)
-  .then(() => console.log('Connected to MongoDB Atlas'))
+// 1. Connect to MongoDB (Optimized for 10,000 devices)
+mongoose.connect(process.env.MONGODB_URI, { maxPoolSize: 500 })
+  .then(() => console.log('Connected to MongoDB Atlas with maxPoolSize: 500'))
   .catch(err => console.error('MongoDB connection error:', err));
 
 // 2. Setup MQTT
