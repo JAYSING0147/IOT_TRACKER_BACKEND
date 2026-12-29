@@ -25,6 +25,10 @@ const deviceSchema = new mongoose.Schema({
     enum: ['PENDING', 'ACTIVE', 'EXPIRED'], 
     default: 'PENDING' // Test SIMs remain PENDING and are ignored by the expiration sweeper
   },
+  stopSent: {
+    type: Boolean,
+    default: false // Tracks whether retained STOP was successfully published to the broker
+  },
   // --- NEW SECURITY FIELDS ---
   ownerMobile: {
     type: String,

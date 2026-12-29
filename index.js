@@ -6,6 +6,7 @@ const cors = require('cors');
 
 const Device = require('./models/Device');
 const DeviceLog = require('./models/DeviceLog');
+const { isValidRenewalMonths, runSubscriptionSweeper } = require('./lib/subscription');
 
 const app = express();
 app.use(cors());
@@ -85,32 +86,24 @@ setInterval(async () => {
   }
 }, 10000);
 
-// 3.5 24-Hour Subscription Expiration Sweeper
-setInterval(async () => {
+// 3.5 Subscription Expiration Sweeper (2 minutes after startup, then every 24 hours)
+const STARTUP_SWEEP_DELAY_MS = 2 * 60 * 1000;
+const SWEEP_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+async function triggerSubscriptionSweep() {
   try {
-    const now = new Date();
-    
-    // Find active devices whose 2-year trial or subscription has ended
-    const expiredDevices = await Device.find({
-      subscriptionStatus: 'ACTIVE',
-      expiresAt: { $lte: now }
+    await runSubscriptionSweeper({
+      DeviceModel: Device,
+      mqttClient: client,
+      topicPrefix: MOTOR_CONTROL_TOPIC_PREFIX
     });
-
-    if (expiredDevices.length > 0) {
-      for (const device of expiredDevices) {
-        // 1. Mark device subscription as EXPIRED in DB
-        device.subscriptionStatus = 'EXPIRED';
-        await device.save();
-
-        // 2. Publish MQTT 'STOP' command (Retained so motor turns off instantly when online)
-        client.publish(`${MOTOR_CONTROL_TOPIC_PREFIX}/${device.deviceId}`, 'STOP', { retain: true });
-        console.log(`[Subscription Sweeper] Sent STOP command to ${MOTOR_CONTROL_TOPIC_PREFIX}/${device.deviceId}`);
-      }
-    }
   } catch (err) {
     console.error('Subscription Sweeper error:', err);
   }
-}, 24 * 60 * 60 * 1000); // Runs once every 24 hours
+}
+
+setTimeout(triggerSubscriptionSweep, STARTUP_SWEEP_DELAY_MS);
+setInterval(triggerSubscriptionSweep, SWEEP_INTERVAL_MS);
 
 // 4. API Endpoints
 // 1. Check Subscription Status (Called by Android App)
@@ -152,8 +145,8 @@ app.get('/api/check-subscription/:deviceId', async (req, res) => {
 app.post('/api/renew-subscription', async (req, res) => {
   try {
     const { deviceId, months } = req.body;
-    if (!deviceId || !months) {
-      return res.status(400).json({ error: 'deviceId and months are required' });
+    if (typeof deviceId !== 'string' || !deviceId.trim() || !isValidRenewalMonths(months)) {
+      return res.status(400).json({ error: 'deviceId is required and months must be one of the numbers 6, 12, or 24' });
     }
 
     let device = await Device.findOne({ deviceId });
@@ -171,6 +164,7 @@ app.post('/api/renew-subscription', async (req, res) => {
 
     device.expiresAt = newExpiry;
     device.subscriptionStatus = 'ACTIVE';
+    device.stopSent = false;
     await device.save();
 
     // Re-enable the motor automatically!
