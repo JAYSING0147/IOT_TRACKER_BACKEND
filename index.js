@@ -17,6 +17,7 @@ mongoose.connect(process.env.MONGODB_URI, { maxPoolSize: 500 })
   .catch(err => console.error('MongoDB connection error:', err));
 
 // 2. Setup MQTT
+const MOTOR_CONTROL_TOPIC_PREFIX = (process.env.MOTOR_CONTROL_TOPIC_PREFIX || 'motor').replace(/\/+$/, '');
 const clientId = "SmartFarm_Backend_" + Math.random().toString(16).substring(2, 10);
 const client = mqtt.connect('ws://mqtt.agri-rana.in:8080/mqtt', { clientId });
 
@@ -102,8 +103,8 @@ setInterval(async () => {
         await device.save();
 
         // 2. Publish MQTT 'STOP' command (Retained so motor turns off instantly when online)
-        client.publish(`motor/command/${device.deviceId}`, 'STOP', { retain: true });
-        console.log(`[Subscription Sweeper] Sent STOP command to expired device: ${device.deviceId}`);
+        client.publish(`${MOTOR_CONTROL_TOPIC_PREFIX}/${device.deviceId}`, 'STOP', { retain: true });
+        console.log(`[Subscription Sweeper] Sent STOP command to ${MOTOR_CONTROL_TOPIC_PREFIX}/${device.deviceId}`);
       }
     }
   } catch (err) {
@@ -173,7 +174,7 @@ app.post('/api/renew-subscription', async (req, res) => {
     await device.save();
 
     // Re-enable the motor automatically!
-    client.publish(`motor/command/${deviceId}`, 'START', { retain: true });
+    client.publish(`${MOTOR_CONTROL_TOPIC_PREFIX}/${deviceId}`, 'START', { retain: true });
 
     res.json({
       success: true,
