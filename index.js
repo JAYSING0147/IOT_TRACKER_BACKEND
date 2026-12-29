@@ -7,10 +7,14 @@ const cors = require('cors');
 const Device = require('./models/Device');
 const DeviceLog = require('./models/DeviceLog');
 const { isValidRenewalMonths, runSubscriptionSweeper } = require('./lib/subscription');
+const { createCorsOptions, createAdminAuth, resetDeviceOwner } = require('./lib/auth');
 
 const app = express();
-app.use(cors());
+app.set('trust proxy', 1);
+app.use(cors(createCorsOptions(process.env.ALLOWED_ORIGINS)));
 app.use(express.json());
+
+const adminAuth = createAdminAuth();
 
 // 1. Connect to MongoDB (Optimized for 10,000 devices)
 mongoose.connect(process.env.MONGODB_URI, { maxPoolSize: 500 })
@@ -218,23 +222,25 @@ app.post('/api/bind-device', async (req, res) => {
   }
 });
 
+// 4. Admin Auth Endpoints
+app.post('/api/admin/login', adminAuth.loginHandler);
+app.get('/api/admin/me', adminAuth.requireAdmin, adminAuth.meHandler);
+app.post('/api/admin/logout', adminAuth.logoutHandler);
+
 // 4. Reset Device Owner (Called by Admin Dashboard)
-app.post('/api/reset-owner/:deviceId', async (req, res) => {
+app.post('/api/reset-owner/:deviceId', adminAuth.requireAdmin, async (req, res) => {
   try {
     const { deviceId } = req.params;
-    
-    // Completely wipe the device from the database
-    const result = await Device.deleteOne({ deviceId });
-    if (result.deletedCount === 0) {
+
+    // Clear only ownerMobile; keep expiresAt, subscriptionStatus, and logs intact
+    const device = await resetDeviceOwner(Device, deviceId);
+    if (!device) {
       return res.status(404).json({ error: 'Device not found' });
     }
 
-    // Optional: Also delete all historical logs for a completely fresh start
-    await DeviceLog.deleteMany({ deviceId });
-
-    res.json({ success: true, message: 'Device fully wiped and deleted' });
+    res.json({ success: true, message: 'Device owner cleared' });
   } catch (err) {
-    res.status(500).json({ error: 'Failed to wipe device' });
+    res.status(500).json({ error: 'Failed to reset device owner' });
   }
 });
 
@@ -246,7 +252,7 @@ app.get('/health', (req, res) => {
   res.status(200).json({ status: 'OK', uptime: process.uptime() });
 });
 
-app.get('/api/devices', async (req, res) => {
+app.get('/api/devices', adminAuth.requireAdmin, async (req, res) => {
   try {
     const devices = await Device.find();
     res.json(devices);
@@ -357,7 +363,7 @@ async function calculateSimUptimeAnalysis(dateParam) {
   };
 }
 
-app.get('/api/devices/:deviceId/logs', async (req, res) => {
+app.get('/api/devices/:deviceId/logs', adminAuth.requireAdmin, async (req, res) => {
   try {
     const { deviceId } = req.params;
     const { date } = req.query;
@@ -372,7 +378,7 @@ app.get('/api/devices/:deviceId/logs', async (req, res) => {
   }
 });
 
-app.get('/api/insights/daily', async (req, res) => {
+app.get('/api/insights/daily', adminAuth.requireAdmin, async (req, res) => {
   try {
     const { date } = req.query;
     const { startOfDayUTC, endOfDayUTC } = getISTDayBounds(date);
@@ -403,7 +409,7 @@ app.get('/api/insights/daily', async (req, res) => {
   }
 });
 
-app.get('/api/insights/hourly', async (req, res) => {
+app.get('/api/insights/hourly', adminAuth.requireAdmin, async (req, res) => {
   try {
     const { date } = req.query;
     const { startOfDayUTC, endOfDayUTC } = getISTDayBounds(date);
@@ -431,7 +437,7 @@ app.get('/api/insights/hourly', async (req, res) => {
   }
 });
 
-app.get('/api/insights/weekly', async (req, res) => {
+app.get('/api/insights/weekly', adminAuth.requireAdmin, async (req, res) => {
   try {
     const { date } = req.query;
     const data = [];
@@ -465,7 +471,7 @@ app.get('/api/insights/weekly', async (req, res) => {
   }
 });
 
-app.get('/api/insights/rankings', async (req, res) => {
+app.get('/api/insights/rankings', adminAuth.requireAdmin, async (req, res) => {
   try {
     const devices = await Device.find();
     const logs = await DeviceLog.find().sort({ timestamp: 1 });
@@ -528,6 +534,7 @@ app.get('/api/insights/rankings', async (req, res) => {
 });
 
 const PORT = process.env.PORT || 5000;
-app.listen(PORT, () => {
-  console.log(`Backend server running on port ${PORT}`);
+const BIND_HOST = process.env.BIND_HOST || '127.0.0.1';
+app.listen(PORT, BIND_HOST, () => {
+  console.log(`Backend server running on ${BIND_HOST}:${PORT}`);
 });
